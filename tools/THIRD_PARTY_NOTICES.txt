@@ -1,0 +1,27 @@
+DataRecover bundles the following third-party programs, unmodified, and runs them as
+separate processes. Each remains under its own licence. The full licence texts are in the
+folders next to this file.
+
+smartmontools 7.5 (smartctl.exe)
+    Reads the drive's S.M.A.R.T. health record.
+    Licence: GNU General Public License v2 or later  (smartmontools/COPYING.txt)
+    Source code: https://www.smartmontools.org/  ·  https://github.com/smartmontools/smartmontools
+
+TestDisk & PhotoRec 7.2 (testdisk_win.exe, photorec_win.exe, Cygwin runtime DLLs)
+    Partition repair and deep file carving. By Christophe Grenier.
+    Licence: GNU General Public License v2 or later  (testdisk/COPYING.txt)
+    Source code: https://www.cgsecurity.org/  ·  https://git.cgsecurity.org/cgit/testdisk/
+    The Cygwin runtime (cygwin1.dll) is LGPL v3+; source at https://cygwin.com/
+
+The Sleuth Kit 4.15.0 (fls.exe, icat.exe, tsk_recover.exe, mmls.exe and libraries)
+    Reads FAT, exFAT, NTFS, ext and HFS+ file systems directly. By Brian Carrier and contributors.
+    Licences: IBM Public License 1.0 and Common Public License 1.0  (sleuthkit/licenses/)
+    Source code: https://www.sleuthkit.org/  ·  https://github.com/sleuthkit/sleuthkit
+
+The imaging method (copy the easy areas first, skip away from errors, retry damaged areas
+last, keep a resumable map file) follows the approach of GNU ddrescue by Antonio Diaz Diaz.
+No ddrescue code is included; the map file format is compatible with it.
+https://www.gnu.org/software/ddrescue/
+
+The user interface uses Qt for Python (PySide6), licensed under the LGPL v3.
+https://doc.qt.io/qtforpython-6/licenses.html
