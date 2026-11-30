@@ -350,7 +350,7 @@ class EraseStepOne(QDialog):
         self.full = QCheckBox("Thorough format: test the whole drive for bad areas (much slower, recommended "
                               "if the drive had errors)")
         lay.addWidget(self.full)
-        self.cap = QCheckBox("Test the drive's true capacity first (detects counterfeit drives; takes a minute or two)")
+        self.cap = QCheckBox("Test the drive's true capacity first (detects counterfeit drives; takes a few minutes)")
         self.cap.setChecked(size > 32 * 1024 ** 3)
         lay.addWidget(self.cap)
 

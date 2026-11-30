@@ -262,6 +262,8 @@ def diagnose(disk: Disk, cancel: threading.Event | None = None, step=lambda name
         lost_partition = disk.style == "RAW" or (not disk.volumes and disk.size > 0)
         if layout and layout["kind"] == "superfloppy":
             lost_partition = False
+        elif layout and layout["kind"] == "empty":
+            lost_partition = True       # USB sticks: Windows still shows one (unreadable) volume when the map is blank
     if lost_partition:
         add(Finding("no_partition", BAD, "The drive's “table of contents” for partitions is missing",
                     "The very first part of a drive holds a small map saying where the storage areas (partitions) "
