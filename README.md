@@ -1,7 +1,15 @@
 # DataRecover
 
-Guided recovery for USB sticks and external drives that will not open properly.
-One file to run: `dist\DataRecover.exe` (Windows 10/11, nothing to install).
+Guided recovery for USB sticks and external drives that will not open properly (Windows 10/11).
+
+**Get it** from the [latest release](https://github.com/wyattrossell/DataRecover/releases/latest):
+
+- `DataRecover-Setup-x.y.exe` – the installer (recommended). Adds a Start menu entry, starts
+  quickly, and can be removed from Windows' "Installed apps".
+- `DataRecover.exe` – a stand-alone copy that runs without installing, for example from a
+  second USB stick.
+
+Never install or save the program onto the drive you are trying to recover.
 
 ## What it does
 
@@ -57,6 +65,11 @@ One file to run: `dist\DataRecover.exe` (Windows 10/11, nothing to install).
 - **Resume** – a recovery in progress is remembered and offered again the next time the program
   starts, including continuing from the safe copy if the drive is no longer plugged in.
 - **Report** – a one-page HTML summary of the diagnosis, what was done and what came back.
+- **Update check** – at start-up the program asks GitHub whether a newer release exists (one
+  request for the public release list; nothing about the user, computer or drives is sent). If
+  there is one, a button appears in the side panel; the installer is downloaded only from this
+  project's release pages, checked against the size and SHA-256 that GitHub publishes, and then
+  run. The automatic check can be switched off under "Check for updates".
 
 Steps 2–5 and the full diagnosis need administrator rights; the program offers to restart
 itself elevated. If the administrator account is a different user, keep the .exe on a local
@@ -70,8 +83,21 @@ written here, following the GNU ddrescue method and writing a ddrescue-compatibl
 
 ## Developing
 
-    powershell -ExecutionPolicy Bypass -File build.ps1      # builds dist\DataRecover.exe
+    powershell -ExecutionPolicy Bypass -File build.ps1      # builds dist\DataRecover.exe and dist\DataRecover-Setup-x.y.exe
     python DataRecover.pyw                                   # run from source (needs PySide6-Essentials)
+
+The installer needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`);
+without it only the stand-alone .exe is built. The installer script is `installer\DataRecover.iss`.
+
+### Publishing a release
+
+1. Raise `APP_VERSION` in `datarecover\util.py`, commit, and run `build.ps1`.
+2. On GitHub: Releases → Draft a new release. Use the version number as the tag (`1.3` or `v1.3`),
+   and write a few lines about what changed; installed copies show that text in their update window.
+3. Attach `dist\DataRecover-Setup-x.y.exe` (keep "Setup" in the name: that is how the program
+   finds the installer) and, optionally, `dist\DataRecover.exe`.
+4. Publish. Copies of the program with a lower version number will offer the update the next time
+   they start. Drafts and pre-releases are not offered.
 
 Tests (the first two use simulated damaged disk images and need `pyfatfs` and `setuptools<81`):
 

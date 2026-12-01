@@ -1,0 +1,17 @@
+DataRecover helps get files back from USB sticks and external drives that will not open properly.
+
+BEFORE YOU INSTALL
+
+Do NOT install this program onto the drive you are trying to recover. Installing writes new files, and those can overwrite the very files you want back. Install it on the computer's own drive (the default location is fine).
+
+If Windows offers to "Format", "Initialize" or "Scan and fix" the problem drive, choose Cancel.
+
+GOOD TO KNOW
+
+- The program asks for administrator rights when it starts. It needs them to read a drive that Windows itself cannot open. Nothing is written to your drive without a clear warning first.
+
+- When it starts, the program asks GitHub whether a newer version has been published. Nothing about you, this computer or your drives is sent, and the check can be switched off under "Check for updates".
+
+- No recovery tool can promise results. If a drive clicks, beeps, or is not detected at all, a professional recovery laboratory is the safest choice.
+
+DataRecover includes these free, open-source engines, unmodified, under their own licences: smartmontools, The Sleuth Kit, TestDisk and PhotoRec. Their licence files are installed alongside the program.

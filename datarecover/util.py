@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 APP_NAME = "DataRecover"
-APP_VERSION = "1.2"
+APP_VERSION = "1.3"
 CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_CONSOLE = 0x00000010
 

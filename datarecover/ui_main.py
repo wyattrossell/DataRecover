@@ -5,12 +5,13 @@ import os
 import string
 import time
 
-from PySide6.QtCore import QEvent, Qt, QUrl
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QMainWindow,
                                QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import capacity, carve, devices, diagnose, filecopy, fsrecover, imaging, partfix, repair, report, store, verify
+from . import (capacity, carve, devices, diagnose, filecopy, fsrecover, imaging, partfix, repair, report, store,
+               update, verify)
 from .devices import Disk
 from .rawio import RawSource, RawTarget
 from .ui_picker import FilePicker
@@ -1430,9 +1431,20 @@ class MainWindow(QMainWindow):
             sl.addSpacing(6)
             sl.addWidget(b)
         sl.addSpacing(8)
+        self.update_btn = QPushButton("")
+        self.update_btn.setStyleSheet("QPushButton { background:#1F5FD1; color:white; border:1px solid #1F5FD1; "
+                                      "font-weight:600; } QPushButton:hover { background:#1A52B8; }")
+        self.update_btn.clicked.connect(self.show_update)
+        self.update_btn.hide()
+        sl.addWidget(self.update_btn)
         about = link(f"Version {APP_VERSION} · About and licences", self.about)
         about.setStyleSheet("color:#8FA0BA; font-size:9pt;")
         sl.addWidget(about)
+        check = link("Check for updates", lambda: self.check_updates(manual=True))
+        check.setStyleSheet("color:#8FA0BA; font-size:9pt;")
+        sl.addWidget(check)
+        self.update_info: dict | None = None
+        self._upd = None
         lay.addWidget(side)
 
         right = QWidget()
@@ -1467,6 +1479,35 @@ class MainWindow(QMainWindow):
         rl.addLayout(foot)
         lay.addWidget(right, 1)
         self.go(0)
+        if self.auto_update and update.auto_enabled():
+            QTimer.singleShot(1500, self.check_updates)
+
+    # ---- updates ----
+    auto_update = True          # the tests switch this off so they never touch the network
+
+    def check_updates(self, manual: bool = False):
+        if self._upd is not None:
+            return
+        blank = {"ok": False, "newer": False, "current": APP_VERSION, "version": "", "notes": "", "page": update.PAGE,
+                 "asset_url": "", "asset_name": "", "asset_size": 0, "sha256": "", "error": ""}
+        self._upd = Worker(lambda cancel, progress, log: update.check())
+        self._upd.finished_ok.connect(lambda info: self._update_result(info, manual))
+        self._upd.failed.connect(lambda msg: self._update_result({**blank, "error": msg}, manual))
+        self._upd.start()
+
+    def _update_result(self, info: dict, manual: bool):
+        self._upd = None
+        self.update_info = info
+        if info["ok"] and info["newer"]:
+            self.update_btn.setText(f"Update available: {info['version']}")
+            self.update_btn.show()
+        if manual:
+            self.show_update()
+
+    def show_update(self):
+        if self.update_info:
+            from .ui_update import UpdateDialog
+            UpdateDialog(self, self.update_info).exec()
 
     def about(self):
         folder = os.path.join(base_dir(), "tools")

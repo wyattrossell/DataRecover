@@ -41,6 +41,7 @@ def main():
     from datarecover import hidden, ui_hidden
     opened = []
     ui_main.open_folder = opened.append          # do not really open Explorer windows during the test
+    ui_main.MainWindow.auto_update = False       # and never touch the network
 
     for cls in (ui_main.MainWindow, ui_widgets.EraseStepOne, ui_widgets.EraseStepTwo, ui_widgets.TaskDialog,
                 ui_picker.FilePicker, ui_hidden.HiddenDialog):
@@ -269,6 +270,30 @@ def main():
     shot(win4, "18_finish_with_hidden")
     win4.close()
     store.forget()
+
+    # ================= run 5: update notice =================
+    from datarecover import ui_update
+    win5 = ui_main.MainWindow()
+    win5.show()
+    pump(lambda: win5.pages[0].loaded)
+    found = {"ok": True, "newer": True, "current": "1.3", "version": "9.9", "page": "https://example.invalid/",
+             "notes": "• Faster scanning of large drives\n• Fixes a problem reading exFAT cards from cameras",
+             "asset_url": "https://example.invalid/DataRecover-Setup-9.9.exe", "asset_name": "DataRecover-Setup-9.9.exe",
+             "asset_size": 61_000_000, "sha256": "ab" * 32, "error": ""}
+    check("no update button until an update has been found", win5.update_btn.isHidden())
+    win5._update_result(found, manual=False)
+    check("an available update is announced in the side panel",
+          not win5.update_btn.isHidden() and "9.9" in win5.update_btn.text())
+    shot(win5, "19_update_available")
+    for name, info in (("20_update_dialog", found),
+                       ("21_update_none", {**found, "newer": False, "version": "1.3", "asset_url": ""}),
+                       ("22_update_offline", {**found, "ok": False, "newer": False, "error": "getaddrinfo failed"})):
+        dlg = ui_update.UpdateDialog(win5, info)
+        dlg.setAttribute(Qt.WA_DontShowOnScreen)
+        dlg.show()
+        shot(dlg, name)
+        dlg.close()
+    win5.close()
 
     print("dialogs raised:", sorted(set(asked)))
     print("ALL PASSED" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")

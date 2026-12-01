@@ -306,6 +306,89 @@ def hidden_checks(work, info, img):
           hidden.describe(parts, found))
 
 
+def update_checks(work):
+    """The update check, against a stand-in for GitHub running on this computer (no internet used)."""
+    import http.server
+    import json
+    from datarecover import update
+
+    os.environ["LOCALAPPDATA"] = os.path.join(work, "appdata_update")
+    os.makedirs(os.environ["LOCALAPPDATA"], exist_ok=True)
+    check("update: version numbers compare sensibly",
+          update.parse_version("v1.10") > update.parse_version("1.9") and update.parse_version("1.3.0") ==
+          update.parse_version("DataRecover 1.3") == (1, 3) and update.parse_version("nightly") == ())
+    installer = os.urandom(300_000)
+    state = {"release": None, "served": installer}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/latest" and state["release"] is not None:
+                body, kind = json.dumps(state["release"]).encode(), "application/json"
+            elif self.path.startswith("/download/"):
+                body, kind = state["served"], "application/octet-stream"
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    real = (update.API, update.ASSET_PREFIX, update.PAGE_PREFIX)
+    update.API, update.ASSET_PREFIX, update.PAGE_PREFIX = base + "/latest", base + "/download/", base + "/"
+    try:
+        r = update.check("1.3")
+        check("update: no release published yet is not an error and not an update",
+              r["ok"] and not r["newer"] and r["version"] == "", str(r))
+
+        def release(tag, assets):
+            return {"tag_name": tag, "name": "DataRecover", "body": "Faster scanning.", "html_url": base + "/releases/x",
+                    "assets": assets}
+
+        setup = {"name": "DataRecover-Setup-9.9.exe", "size": len(installer), "state": "uploaded",
+                 "digest": "sha256:" + hashlib.sha256(installer).hexdigest(),
+                 "browser_download_url": base + "/download/9.9/DataRecover-Setup-9.9.exe"}
+        portable = {"name": "DataRecover.exe", "size": 5, "browser_download_url": base + "/download/9.9/DataRecover.exe"}
+        state["release"] = release("1.3", [setup])
+        r = update.check("1.3")
+        check("update: same version is reported as up to date", r["ok"] and not r["newer"] and r["version"] == "1.3")
+        state["release"] = release("v9.9", [portable, setup])
+        r = update.check("1.3")
+        check("update: newer release found, with its notes and the installer (not the portable exe)",
+              r["ok"] and r["newer"] and r["version"] == "9.9" and r["notes"] == "Faster scanning."
+              and r["asset_name"] == "DataRecover-Setup-9.9.exe" and r["sha256"] == hashlib.sha256(installer).hexdigest(),
+              f"{r['version']} {r['asset_name']}")
+        d = update.download(r)
+        check("update: installer downloaded and verified against the published fingerprint",
+              d["ok"] and d["verified"] and open(d["path"], "rb").read() == installer, str(d))
+        state["served"] = installer[:-1] + bytes([installer[-1] ^ 1])
+        d = update.download(r)
+        check("update: an altered installer is rejected and thrown away",
+              not d["ok"] and "does not match" in d["error"] and d["path"] == "", d["error"])
+        state["served"] = installer
+        state["release"] = release("9.9", [dict(setup, browser_download_url="http://elsewhere.example/Setup.exe"), portable])
+        r = update.check("1.3")
+        check("update: installers hosted anywhere but the project's own releases are ignored",
+              r["newer"] and r["asset_url"] == "" and not update.download(r)["ok"])
+        server.shutdown()
+        r = update.check("1.3", timeout=3)
+        check("update: no connection is reported as a failed check, never as an update",
+              not r["ok"] and not r["newer"] and bool(r["error"]), r["error"])
+        check("update: automatic checking is on by default and can be switched off",
+              update.auto_enabled() and (update.set_auto(False), update.auto_enabled())[1] is False
+              and (update.set_auto(True), update.auto_enabled())[1] is True)
+    finally:
+        update.API, update.ASSET_PREFIX, update.PAGE_PREFIX = real
+        server.server_close()
+
+
 def main(work):
     shutil.rmtree(work, ignore_errors=True)
     info = make_test_image.build(os.path.join(work, "img"))
@@ -407,6 +490,7 @@ def main(work):
 
     more(work, info, img)
     hidden_checks(work, info, img)
+    update_checks(work)
     print()
     print("ALL PASSED" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
     return 1 if FAILS else 0
