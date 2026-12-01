@@ -364,6 +364,16 @@ def diagnose(disk: Disk, cancel: threading.Event | None = None, step=lambda name
         d.hidden_parts = hidden._from_windows(disk)
     if d.has("no_letter"):
         d.hidden_parts = [p for p in d.hidden_parts if p.kind != "no_letter"]      # already explained above
+        if any(p.kind == "hidden_type" for p in d.hidden_parts):
+            for f in d.findings:               # the letter is missing because of the hidden marking: say so
+                if f.key == "no_letter":
+                    f.what = ("The drive's storage area is marked as hidden, so Windows has not given it a letter "
+                              "(like E:) and it does not appear in File Explorer. The files on it look intact.")
+                    f.cause = ("A partitioning tool, a manufacturer's security program or a virus set the hidden "
+                               "marking.")
+                    f.prevent = ("No prevention needed. The hidden items window can copy the files out without "
+                                 "changing anything, or remove the marking so the drive shows up again.")
+                    f.action = "show_hidden"
     if d.readable_roots and not d.physical:
         d.hidden_files = hidden.scan_files(d.readable_roots, cancel, budget=15)
     virus = (d.hidden_files or {}).get("virus")

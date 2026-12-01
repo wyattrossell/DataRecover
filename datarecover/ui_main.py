@@ -451,7 +451,7 @@ class DiagnosePage(Page):
                 show = QPushButton("Show hidden items…")
                 show.setObjectName("primary")
                 show.clicked.connect(lambda _=False, key=f.key: self.win.show_hidden(
-                    1 if key in ("hidden_parts", "hidden_system") else 0))
+                    1 if key in ("hidden_parts", "hidden_system", "no_letter") else 0))
                 row = QHBoxLayout()
                 row.addWidget(show)
                 row.addStretch()
