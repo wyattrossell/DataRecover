@@ -7,7 +7,7 @@ One file to run: `dist\DataRecover.exe` (Windows 10/11, nothing to install).
 
 1. **Choose the drive** – lists connected drives (never the Windows system drive).
 2. **Diagnose** – read-only checks: is storage reported, S.M.A.R.T. health record, a gentle
-   reading test across the drive, partition map, file system, and Windows' own error log.
+   reading test across the drive, partition map, file system, hidden items, and Windows' own error log.
    Each finding is explained in plain language with its usual cause and how to avoid it.
 3. **Recover** – five steps, least risky first. Stop as soon as the files are back.
 
@@ -44,6 +44,16 @@ One file to run: `dist\DataRecover.exe` (Windows 10/11, nothing to install).
   to and writes a new map (first sector only, with an undo file). Drives over 2 TB and odd cases
   are handed to TestDisk.
 - **Drive letter fix** – assigns a letter when that is all that is wrong.
+- **Hidden items** – the diagnosis also reports what File Explorer does not show, and where it is:
+  - *Hidden files and folders* (hidden / system flags), with Windows' own housekeeping left out.
+    Recognises the "shortcut virus" pattern (real folders hidden, fake shortcuts in their place)
+    and refuses to open hidden programs. Items can be opened, copied to the safe location as
+    ordinary visible files, or made visible again on the drive (a flag change, behind a warning).
+  - *Hidden partitions*: areas with no drive letter, areas flagged hidden in an MBR or GPT map,
+    Linux and Mac partitions, start-up and recovery areas, file systems missing from the map, and
+    unassigned space. Each is shown with its position and size and the reason it is invisible.
+    Files inside can be browsed and copied out without Windows (read-only), or the partition can be
+    given a drive letter (unhiding it first if needed, behind a warning).
 - **Resume** – a recovery in progress is remembered and offered again the next time the program
   starts, including continuing from the safe copy if the drive is no longer plugged in.
 - **Report** – a one-page HTML summary of the diagnosis, what was done and what came back.

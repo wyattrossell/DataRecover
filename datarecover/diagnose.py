@@ -7,7 +7,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import capacity, smart
+from . import capacity, hidden, smart
 from .devices import Disk
 from .rawio import RawSource, parse_mbr, sniff_fs
 from .util import human, is_admin, powershell
@@ -38,6 +38,12 @@ class Diagnosis:
     limited: bool = False             # ran without admin rights
     encrypted: bool = False
     fake_size: int = 0                # real capacity, if the drive lies about its size
+    hidden_parts: list = field(default_factory=list)   # hidden.HiddenPart: areas Windows does not show
+    hidden_files: dict | None = None  # result of hidden.scan_files (None = not looked for)
+
+    @property
+    def hidden_count(self) -> int:
+        return len(self.hidden_parts) + len((self.hidden_files or {}).get("items", []))
 
     def has(self, key: str) -> bool:
         return any(f.key == key for f in self.findings)
@@ -350,6 +356,33 @@ def diagnose(disk: Disk, cancel: threading.Event | None = None, step=lambda name
     step("fs", "bad" if bad_fs else ("warn" if d.has("fs_errors") else "ok"),
          "; ".join(fs_notes) or ("Checked on the image" if disk.is_image else "Nothing to check"))
 
+    # ---- 5b. Things File Explorer does not show -------------------------------------------------
+    step("hidden", "run")
+    if can_raw and not lost_partition and not d.encrypted:
+        d.hidden_parts = hidden.find_partitions(disk, cancel, gaps=not d.physical)
+    elif not can_raw and not disk.is_image:
+        d.hidden_parts = hidden._from_windows(disk)
+    if d.has("no_letter"):
+        d.hidden_parts = [p for p in d.hidden_parts if p.kind != "no_letter"]      # already explained above
+    if d.readable_roots and not d.physical:
+        d.hidden_files = hidden.scan_files(d.readable_roots, cancel, budget=15)
+    virus = (d.hidden_files or {}).get("virus")
+    if virus:
+        add(Finding("shortcut_virus", WARN, "Your folders have been hidden and replaced by shortcuts",
+                    f"{virus['folders']} folder(s) at the top of {virus['root']} are hidden, and "
+                    f"{len(virus['shortcuts'])} shortcut(s) with the same names have been put in their place. "
+                    "This is the mark of a “shortcut virus”. Your real folders and files are still on the drive, "
+                    "untouched; they have only been made invisible. Do not open the shortcuts: they are what "
+                    "spreads the virus.",
+                    "The drive was plugged into an infected computer (often a shared or public one).",
+                    "Keep antivirus software switched on, be careful with shared computers, and never "
+                    "double-click a shortcut on a USB drive that you did not create.", action="show_hidden"))
+    summary = hidden.describe(d.hidden_parts, d.hidden_files)
+    if d.physical and d.readable_roots:
+        summary = (summary + "; " if summary else "") + "file search skipped to spare the failing drive"
+    step("hidden", "warn" if virus else ("info" if d.hidden_count else ("skip" if d.physical else "ok")),
+         summary or "Nothing hidden was found")
+
     # ---- 6. Windows' own error log ------------------------------------------------------------
     step("events", "run")
     if disk.is_image:
@@ -441,6 +474,38 @@ def diagnose(disk: Disk, cancel: threading.Event | None = None, step=lambda name
         add(Finding("healthy", OK, "No problems detected",
                     "The checks that could be run found nothing wrong with this drive.",
                     "", PREVENT_BACKUP + " " + PREVENT_EJECT))
+
+    # Hidden items are information, not damage, so they are listed after the verdict.
+    real = [p for p in d.hidden_parts if p.interesting]
+    other = [p for p in d.hidden_parts if not p.interesting]
+    lines = lambda parts: "".join(f"\n• {p.title}: {p.where(disk.sector)}" for p in parts)  # noqa: E731
+    if real:
+        add(Finding("hidden_parts", INFO,
+                    f"{len(real)} hidden partition{'s' if len(real) != 1 else ''} found on this drive",
+                    "Part of this drive does not appear in File Explorer, so any files there are out of sight:"
+                    + lines(real) + (("\nAlso on the drive, holding no files of yours:" + lines(other)) if other else "")
+                    + "\nUse the button below to see why each one is hidden and to open it.",
+                    "Second partitions made on another computer, areas hidden by the manufacturer or by a "
+                    "program, partitions made by Linux or a Mac, or a partition that was deleted.",
+                    "", action="show_hidden"))
+    elif other:
+        add(Finding("hidden_system", INFO, "The drive has system areas that Windows keeps out of sight",
+                    "These are a normal part of the drive and do not hold personal files:" + lines(other),
+                    "Created when the drive was set up, or left unused.", "", action="show_hidden"))
+    found = d.hidden_files
+    if found and found["items"]:
+        n = len(found["items"])
+        more = "+" if found["partial"] else ""
+        sample = "".join(f"\n• {i.path}" + (f"  ({i.files:,} files, {human(i.size)})" if i.is_dir else "")
+                         for i in found["items"][:6])
+        add(Finding("hidden_files", INFO,
+                    f"{n:,}{more} hidden file{'s' if n != 1 else ''} and folder{'s' if n != 1 else ''} found",
+                    "These are on the drive and take up space, but File Explorer does not show them:" + sample
+                    + (f"\n…and {n - 6:,}{more} more." if n > 6 else "")
+                    + (" The search stopped early to keep this check quick; the full list is one click away."
+                       if found["partial"] else ""),
+                    "Items are hidden by the program that made them, by a person, by a phone or camera, or by "
+                    "a virus.", "", action="show_hidden"))
     return d
 
 
@@ -451,5 +516,6 @@ STEPS = [
     ("capacity", "Does it really have the capacity it claims?"),
     ("layout", "Partition map"),
     ("fs", "File system (the index of your files)"),
+    ("hidden", "Hidden files, folders and partitions"),
     ("events", "Windows error log for this drive"),
 ]

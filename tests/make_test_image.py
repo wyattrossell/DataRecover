@@ -173,13 +173,51 @@ def build(outdir: str) -> dict:
         d[part_off:part_off + meta] = bytes(meta)
         d[0:SECTOR] = bytes(SECTOR)
 
+    # A drive with things Windows would not show: a partition flagged hidden, a file system that
+    # is missing from the partition map, and unassigned space at the end.
+    small = 32 * 1024 * 1024
+
+    def small_fs(label: str, files: dict) -> bytes:
+        tmp = os.path.join(outdir, "_small.img")
+        with open(tmp, "wb") as f:
+            f.truncate(small)
+        maker = PyFat()
+        maker.mkfs(tmp, PyFat.FAT_TYPE_FAT16, size=small, label=label)
+        maker.close()
+        vol = PyFatFS(tmp)
+        for path, data in files.items():
+            vol.makedirs(os.path.dirname(path), recreate=True)
+            vol.writebytes(path, data)
+        vol.close()
+        with open(tmp, "rb") as f:
+            data = f.read()
+        os.remove(tmp)
+        return data
+
+    secret = {"/Private/secret_plan.txt": b"Stored in the hidden partition.\r\n" * 50,
+              "/Private/hidden_photo.jpg": picture("JPG", 7)}
+    lost = {"/Old/forgotten.txt": b"From a partition that is no longer in the map.\r\n" * 50,
+            "/Old/old_photo.png": picture("PNG", 8, (320, 240))}
+    p1 = len(fsdata) // SECTOR
+    hid_start = PART_START + p1
+    lost_start = hid_start + small // SECTOR + 4 * 2048           # 4 MiB of nothing, then the lost file system
+    hmbr = bytearray(mbr)
+    hmbr[462:478] = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x16, b"\xfe\xff\xff", hid_start, small // SECTOR)
+    hidden_disk = bytes(hmbr) + gap + bytes(fsdata) + small_fs("SECRET", secret) + bytes(4 * 1024 * 1024) + \
+        small_fs("OLDPART", lost) + bytes(24 * 1024 * 1024)
+    hidden_path = os.path.join(outdir, "disk_hidden.img")
+    with open(hidden_path, "wb") as f:
+        f.write(hidden_disk)
+
     paths = {
+        "hidden": hidden_path,
         "healthy": write("disk_healthy.img"),
         "bootsector": write("disk_bootsector.img", kill_boot),
         "nombr": write("disk_nombr.img", kill_mbr),
         "wiped": write("disk_wiped.img", wipe),
     }
-    return {"images": paths, "keep": keep, "deleted": deleted}
+    return {"images": paths, "keep": keep, "deleted": deleted, "secret": secret, "lost": lost,
+            "hidden_start": hid_start, "lost_start": lost_start}
 
 
 if __name__ == "__main__":

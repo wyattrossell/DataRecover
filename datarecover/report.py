@@ -12,6 +12,7 @@ STEP_NAMES = {"copy": "Step 1 · Copied the files Windows could still see",
               "scan": "Step 3 · Rebuilt files from the drive's index",
               "deep": "Step 4 · Deep scan for files by their contents",
               "repair": "Step 5 · Repair of the drive itself",
+              "hidden": "Hidden items copied to a safe folder",
               "format": "Erase and format",
               "capacity": "True-capacity test"}
 COLOURS = {"ok": "#1A7F4B", "info": "#1F5FD1", "warn": "#A85F00", "bad": "#C0392B"}
@@ -54,17 +55,32 @@ def build(session) -> str:
                    f"<b>{_e(d.headline)}</b><br>{_e(d.advice)}</div>")
         for f in d.findings:
             out.append(f"<div class='card'><h3 style='color:{COLOURS.get(f.severity, '#1B2433')}'>{_e(f.title)}</h3>"
-                       f"<div class='label'>WHAT THIS MEANS</div>{_e(f.what)}"
+                       f"<div class='label'>WHAT THIS MEANS</div>{_e(f.what).replace(chr(10), '<br>')}"
                        + (f"<div class='label'>HOW IT USUALLY HAPPENS</div>{_e(f.cause)}" if f.cause else "")
                        + "</div>")
         if d.limited:
             out.append("<p class='muted'>The health record and reading test were skipped because the program "
                        "was not running as administrator.</p>")
 
+    items = (getattr(d, "hidden_files", None) or {}).get("items", [])
+    parts = getattr(d, "hidden_parts", None) or []
+    if parts or items:
+        out.append("<h2>Hidden items found</h2>")
+        for p in parts:
+            out.append(f"<div class='card'><h3>{_e(p.title)}</h3><div class='label'>WHERE IT IS</div>"
+                       f"{_e(p.where(disk.sector))}<div class='label'>WHY IT IS NOT VISIBLE</div>{_e(p.why)}</div>")
+        if items:
+            out.append(f"<div class='card'><h3>{len(items):,} hidden files and folders</h3><ul>")
+            out += [f"<li><span class='path'>{_e(i.path)}</span> – {_e(i.note)}"
+                    + (f" ({i.files:,} files, {human(i.size)})" if i.is_dir else "") + "</li>" for i in items[:60]]
+            if len(items) > 60:
+                out.append(f"<li class='muted'>… and {len(items) - 60:,} more.</li>")
+            out.append("</ul></div>")
+
     out.append("<h2>What was done</h2>")
     if not session.results:
         out.append("<p class='muted'>No recovery steps were run.</p>")
-    for key in ("copy", "image", "scan", "deep", "repair", "capacity", "format"):
+    for key in ("copy", "image", "scan", "deep", "hidden", "repair", "capacity", "format"):
         r = session.results.get(key)
         if not r:
             continue

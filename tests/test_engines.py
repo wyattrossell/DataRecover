@@ -207,6 +207,105 @@ def more(work, info, img):
                                   "Quality check")), f"{len(text):,} characters")
 
 
+def hidden_checks(work, info, img):
+    """Hidden partitions, hidden files and folders, and the ways of getting at them."""
+    import ctypes
+    import struct
+    import uuid
+    from datarecover import hidden
+    MiB = 1024 * 1024
+
+    # ---- partitions ------------------------------------------------------------------------------
+    disk = image_as_disk(img["hidden"])
+    parts = hidden.find_partitions(disk)
+    got = [(p.kind, p.start, p.fstype, p.browsable) for p in parts]
+    check("hidden partitions: flagged-hidden partition, lost file system and unused space all found",
+          [g[0] for g in got] == ["hidden_type", "unmapped", "gap"] and got[0][1] == info["hidden_start"]
+          and got[1][1] == info["lost_start"] and got[0][3] and got[1][3], str(got))
+    check("hidden partitions: none reported on an ordinary drive",
+          hidden.find_partitions(image_as_disk(img["healthy"])) == [])
+    for part, wanted, name in ((parts[0], info["secret"], "hidden"), (parts[1], info["lost"], "lost")):
+        fs = fsrecover.FoundFS(part.start, part.sectors, part.fstype)
+        files = fsrecover.list_files(img["hidden"], fs)
+        out = os.path.join(work, "hidden_" + name)
+        fsrecover.recover_files(img["hidden"], fs, files, out, deleted=False)
+        check(f"hidden partitions: files inside the {name} partition copied out intact",
+              tree_hashes(out) == {k.lstrip("/"): sha(v) for k, v in wanted.items()}, str(sorted(tree_hashes(out))))
+    d = diagnose.diagnose(disk)
+    keys = [f.key for f in d.findings]
+    note = next((f for f in d.findings if f.key == "hidden_parts"), None)
+    check("hidden partitions: diagnosis reports them with their location, without calling the drive damaged",
+          keys == ["healthy", "hidden_parts"] and note.action == "show_hidden" and "sector" in note.what
+          and len(d.hidden_parts) == 3, str(keys))
+
+    # a GPT drive: start-up area, a partition with the hidden attribute, and a Linux partition
+    gpt = os.path.join(work, "gpt.img")
+    guid = lambda s: uuid.UUID(s).bytes_le  # noqa: E731
+    entries = b""
+    for g, first, last, attrs, name in ((hidden.G_EFI, 2048, 4095, 0, "EFI system partition"),
+                                        ("EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", 4096, 8191, 1 << 62, "Vault"),
+                                        ("0FC63DAF-8483-4772-8E79-3D69D8477DE4", 8192, 16383, 0, "rootfs")):
+        entries += guid(g) + os.urandom(16) + struct.pack("<QQQ", first, last, attrs) + \
+            name.encode("utf-16-le").ljust(72, b"\0")
+    head = bytearray(512)
+    head[:8] = b"EFI PART"
+    struct.pack_into("<QII", head, 72, 2, 128, 128)
+    mbr = bytearray(512)
+    mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\0\2\0", 0xEE, b"\xff\xff\xff", 1, 0xFFFFFFFF)
+    mbr[510:512] = b"\x55\xaa"
+    with open(gpt, "wb") as f:
+        f.write(bytes(mbr) + bytes(head) + entries.ljust(128 * 128, b"\0"))
+        f.truncate(16 * MiB)
+    got = [(p.kind, p.start) for p in hidden.find_partitions(image_as_disk(gpt), gaps=False)]
+    check("hidden partitions: GPT map read (start-up area, hidden attribute, Linux partition)",
+          got == [("system", 2048), ("hidden_type", 4096), ("foreign", 8192)], str(got))
+
+    # ---- files and folders -----------------------------------------------------------------------
+    root = os.path.join(work, "stick")
+    for rel, data in {"Photos/a.jpg": b"a" * 3000, "Photos/Trip/b.jpg": b"b" * 5000, "Visible/readme.txt": b"hello",
+                      "Visible/secret.txt": b"shh", "Photos.lnk": b"fake", "desktop.ini": b"x", "autorun.inf": b"x",
+                      "notes.txt": b"ordinary"}.items():
+        path = os.path.join(root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+    attr = ctypes.windll.kernel32.SetFileAttributesW
+    for rel, flags in (("Photos", 0x2 | 0x4), ("Visible\\secret.txt", 0x2), ("desktop.ini", 0x2 | 0x4),
+                       ("autorun.inf", 0x2)):
+        attr(os.path.join(root, rel), flags)
+    found = hidden.scan_files([root])
+    names = {i.name: i for i in found["items"]}
+    check("hidden files: hidden folder, hidden file and hidden autorun listed; Windows housekeeping left out",
+          sorted(names) == ["Photos", "autorun.inf", "secret.txt"] and found["housekeeping"] == 1
+          and not found["partial"], str(sorted(names)))
+    check("hidden files: a hidden folder is reported with what is inside it",
+          names["Photos"].is_dir and names["Photos"].files == 2 and names["Photos"].size == 8000
+          and names["Photos"].system, f"{names['Photos'].files} files, {names['Photos'].size} bytes")
+    check("hidden files: hidden program files are marked as risky, ordinary ones are not",
+          names["autorun.inf"].risky and not names["secret.txt"].risky and not names["Photos"].risky)
+    v = found["virus"]
+    check("hidden files: shortcut-virus pattern recognised",
+          bool(v) and v["folders"] == 1 and [os.path.basename(p) for p in v["shortcuts"]] == ["Photos.lnk"], str(v))
+    quick = hidden.scan_files([root], limit=1)
+    check("hidden files: a search that stops early says so", quick["partial"] and len(quick["items"]) >= 1)
+    out = os.path.join(work, "hidden_copy")
+    r = hidden.copy_out([names["Photos"], names["secret.txt"]], out)
+    copied = hidden.scan_files([out])
+    check("hidden files: copied out complete, and the copies are ordinary visible files",
+          r["files"] == 3 and r["bytes"] == 8003 and not r["errors"] and copied["items"] == []
+          and len(tree_hashes(out)) == 3, f"{r['files']} files, {r['bytes']} bytes, {len(copied['items'])} still hidden")
+    r = hidden.unhide_files([names["Photos"], names["secret.txt"]])
+    after = hidden.scan_files([root])
+    check("hidden files: made visible again on the drive, leaving unticked items alone",
+          r["done"] == 2 and not r["failed"] and [i.name for i in after["items"]] == ["autorun.inf"]
+          and open(os.path.join(root, "Photos", "a.jpg"), "rb").read() == b"a" * 3000,
+          str([i.name for i in after["items"]]))
+    d = diagnose.Diagnosis(hidden_parts=parts, hidden_files=found)
+    check("hidden items: one-line summary", hidden.describe(parts, found) ==
+          "2 hidden partitions, 1 system or unused area, 3 hidden files or folders" and d.hidden_count == 6,
+          hidden.describe(parts, found))
+
+
 def main(work):
     shutil.rmtree(work, ignore_errors=True)
     info = make_test_image.build(os.path.join(work, "img"))
@@ -307,6 +406,7 @@ def main(work):
           and not r["errors"], f"{r['files']}/{r['total_files']}")
 
     more(work, info, img)
+    hidden_checks(work, info, img)
     print()
     print("ALL PASSED" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
     return 1 if FAILS else 0

@@ -447,6 +447,15 @@ class DiagnosePage(Page):
                 row.addWidget(fix)
                 row.addWidget(label("" if is_admin() else "Needs administrator rights.", "small"), 1)
                 card.body.addLayout(row)
+            elif f.action == "show_hidden":
+                show = QPushButton("Show hidden items…")
+                show.setObjectName("primary")
+                show.clicked.connect(lambda _=False, key=f.key: self.win.show_hidden(
+                    1 if key in ("hidden_parts", "hidden_system") else 0))
+                row = QHBoxLayout()
+                row.addWidget(show)
+                row.addStretch()
+                card.body.addLayout(row)
             self.results.addWidget(card)
         again = QHBoxLayout()
         again.addWidget(link("Run the checks again", self.start))
@@ -640,6 +649,19 @@ class RecoverPage(Page):
         self.dest_card.body.addLayout(row)
 
         clear_layout(self.steps)
+        if s.diag.hidden_count:
+            card = Card(margins=(18, 10, 18, 10))
+            line = QHBoxLayout()
+            line.setSpacing(12)
+            line.addWidget(badge("i", "info", 24))
+            line.addWidget(label("This drive has hidden items: " +
+                                 (diagnose.hidden.describe(s.diag.hidden_parts, s.diag.hidden_files) or "see the list")
+                                 + "."), 1)
+            see = QPushButton("Show hidden items…")
+            see.clicked.connect(lambda: (self.win.show_hidden(), self.rebuild()))
+            line.addWidget(see)
+            card.body.addLayout(line)
+            self.steps.addWidget(card)
         rec = self.recommended()
         if s.results and not rec:
             self.steps.addWidget(banner(
@@ -1473,6 +1495,13 @@ class MainWindow(QMainWindow):
         if fresh:
             s.disk = fresh
         return bool(fresh)
+
+    def show_hidden(self, tab: int | None = None):
+        from .ui_hidden import HiddenDialog
+        dlg = HiddenDialog(self)
+        if tab is not None:
+            dlg.tabs.setCurrentIndex(tab)
+        dlg.exec()
 
     def assign_letter(self):
         s = self.session

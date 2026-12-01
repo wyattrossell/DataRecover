@@ -105,16 +105,46 @@ try {{
             "cancelled": cancel.is_set()}
 
 
-def assign_letters(disk_number: int) -> dict:
-    """Give a drive letter to partitions that have none. Changes a Windows setting only;
-    nothing on the drive itself is modified."""
+def unhide_partition(disk_number: int, partition: int, mbr_type: int = 0, gpt_hidden: bool = False) -> dict:
+    """CHANGES THE DRIVE (one flag in the partition map): clear the "hidden" marking on a partition
+    so Windows will show it, then give it a letter. The partition's contents are not touched."""
     from .util import powershell
+    where = f"-DiskNumber {disk_number} -PartitionNumber {partition}"
+    steps = []
+    if mbr_type:
+        steps.append(f"Set-Partition {where} -MbrType {mbr_type}")
+    if gpt_hidden:
+        steps.append(f"Set-Partition {where} -IsHidden $false")
+        steps.append(f"try {{ Set-Partition {where} -NoDefaultDriveLetter $false }} catch {{}}")
+    script = "$ErrorActionPreference='Stop'\ntry {\n  " + "\n  ".join(steps) + \
+             "\n  Write-Output 'CHANGED'\n} catch { Write-Output \"FAILED:$($_.Exception.Message)\" }\n"
+    rc, out, err = powershell(script, timeout=90)
+    failed = next((ln[7:].strip() for ln in out.splitlines() if ln.startswith("FAILED:")), "")
+    if "CHANGED" not in out:
+        return {"ok": False, "letters": [], "error": failed or err.strip() or "Windows did not accept the change."}
+    powershell(f"Update-Disk -Number {disk_number} -ErrorAction SilentlyContinue; "
+               "Update-HostStorageCache -ErrorAction SilentlyContinue", timeout=90)
+    r = assign_letters(disk_number, partition)
+    if not r["ok"]:
+        # Windows often gives the newly visible partition a letter by itself.
+        rc, out, _ = powershell(f"(Get-Partition {where}).DriveLetter", timeout=60)
+        got = [c for c in out.strip().strip("\x00") if c.isalpha()][:1]
+        if got:
+            return {"ok": True, "letters": got, "error": ""}
+    return r
+
+
+def assign_letters(disk_number: int, partition: int = 0) -> dict:
+    """Give a drive letter to partitions that have none (or to one named partition). Changes a
+    Windows setting only; nothing on the drive itself is modified."""
+    from .util import powershell
+    only = f"$_.PartitionNumber -eq {partition}" if partition else \
+        "$_.Size -gt 64MB -and \"$($_.Type)\" -notin 'Reserved','System','Recovery'"
     script = rf"""
 $ErrorActionPreference='Stop'
 try {{
   $got = @()
-  Get-Partition -DiskNumber {disk_number} | ? {{ [int][char]$_.DriveLetter -eq 0 -and $_.Size -gt 64MB -and
-      "$($_.Type)" -notin 'Reserved','System','Recovery' }} | % {{
+  Get-Partition -DiskNumber {disk_number} | ? {{ [int][char]$_.DriveLetter -eq 0 -and {only} }} | % {{
     Add-PartitionAccessPath -DiskNumber {disk_number} -PartitionNumber $_.PartitionNumber -AssignDriveLetter
     $got += (Get-Partition -DiskNumber {disk_number} -PartitionNumber $_.PartitionNumber).DriveLetter
   }}

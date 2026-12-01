@@ -95,6 +95,71 @@ def main():
     check("drive letter assigned and the files are reachable again", r["ok"] and ok, f"{r} -> {back.letters}")
     current = back.letters[0] if back.letters else letter
 
+    # ---- hidden partition ------------------------------------------------------------------------
+    from datarecover import fsrecover, hidden
+    part_now = next((v for v in back.volumes if v.letter), None)
+    if back.style != "MBR" or part_now is None or part_now.offset == 0:
+        say("SKIP  hidden partition test: needs an MBR drive with a lettered partition")
+    else:
+        with RawSource(back.path, back.size, back.sector) as src:
+            first = src.read_at(0, 512)
+        slot = next(i for i in range(4) if int.from_bytes(first[454 + 16 * i:458 + 16 * i], "little") * 512 == part_now.offset)
+        old_type = first[450 + 16 * slot]
+        hide_as = {0x0B: 0x1B, 0x0C: 0x1C, 0x07: 0x17, 0x0E: 0x1E, 0x06: 0x16}.get(old_type)
+        say(f"partition {part_now.number} has type 0x{old_type:02X}")
+        if not hide_as:
+            say("SKIP  hidden partition test: unexpected partition type")
+        else:
+            where = f"-DiskNumber {number} -PartitionNumber {part_now.number}"
+            try:
+                rc, out, err = powershell(f"try {{ Set-Partition {where} -MbrType {hide_as} -ErrorAction Stop; 'OK' }} "
+                                          f"catch {{ \"ERR:$($_.Exception.Message)\" }}")
+                if "OK" not in out:
+                    say("SKIP  hidden partition test: Windows would not mark the partition hidden:", out.strip(), err.strip())
+                else:
+                    # Windows keeps an already-open stick mounted; take the letter away as a re-plug would.
+                    powershell(f"Remove-PartitionAccessPath {where} -AccessPath '{part_now.letter}:\\'")
+                    partfix.refresh_windows(number)
+                    time.sleep(3)
+                    hid = by_number(number)
+                    say("after hiding: letters", hid.letters, "volumes", [(v.number, v.letter, v.ptype, v.fs) for v in hid.volumes])
+                    parts = hidden.find_partitions(hid)
+                    say("found:", [(p.kind, p.title, p.where(), p.browsable, p.can_letter, p.number) for p in parts])
+                    hp = next((p for p in parts if p.kind == "hidden_type"), None)
+                    check("a partition flagged hidden is found at the right place and can be read directly",
+                          hp is not None and hp.start * 512 == part_now.offset and hp.browsable and hp.can_letter
+                          and hp.unhide_type == old_type & 0xEF)
+                    d = diagnose.diagnose(hid)
+                    check("the diagnosis reports the hidden partition", d.has("hidden_parts"), str([f.key for f in d.findings]))
+                    if hp:
+                        fs = fsrecover.FoundFS(hp.start, hp.sectors, hp.fstype)
+                        files = fsrecover.list_files(hid.path, fs, hid.sector)
+                        got = os.path.join(work, "from_hidden")
+                        fsrecover.recover_files(hid.path, fs, files, got, hid.sector, deleted=False)
+                        target = os.path.join(got, "feature_test.bin")
+                        check("a file inside the hidden partition is copied out intact without Windows",
+                              os.path.exists(target) and open(target, "rb").read() == payload, str([f["path"] for f in files]))
+                        r = repair.unhide_partition(number, hp.number or part_now.number, hp.unhide_type, hp.gpt_hidden)
+                        time.sleep(3)
+                        shown = by_number(number)
+                        say("unhide:", r, "letters now", shown.letters)
+                        ok = bool(shown.letters) and open(f"{shown.letters[0]}:\\feature_test.bin", "rb").read() == payload
+                        check("unhiding makes Windows show the partition again with its files", r["ok"] and ok, str(shown.letters))
+                        check("nothing is reported hidden afterwards", hidden.find_partitions(shown) == [])
+            finally:
+                with RawSource(back.path, back.size, back.sector) as src:
+                    now_type = src.read_at(0, 512)[450 + 16 * slot]
+                if now_type != old_type:
+                    powershell(f"Set-Partition {where} -MbrType {old_type}")
+                    partfix.refresh_windows(number)
+                    time.sleep(2)
+                    say(f"restored the partition type (was left as 0x{now_type:02X})")
+                if not by_number(number).letters:
+                    repair.assign_letters(number)
+                    time.sleep(2)
+        back = by_number(number)
+        current = back.letters[0] if back.letters else current
+
     # ---- partition map rebuild -------------------------------------------------------------------
     if any(v.offset == 0 for v in back.volumes) or not back.volumes:
         say("SKIP  partition map test: this stick has no partition map (file system starts at sector 0)")

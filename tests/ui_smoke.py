@@ -38,8 +38,12 @@ def main():
     ui_widgets.Message.ask = staticmethod(lambda parent, kind, title, text, **kw: (asked.append(title), True)[1])
     ui_main.Message = ui_widgets.Message
 
+    from datarecover import hidden, ui_hidden
+    opened = []
+    ui_main.open_folder = opened.append          # do not really open Explorer windows during the test
+
     for cls in (ui_main.MainWindow, ui_widgets.EraseStepOne, ui_widgets.EraseStepTwo, ui_widgets.TaskDialog,
-                ui_picker.FilePicker):
+                ui_picker.FilePicker, ui_hidden.HiddenDialog):
         original = cls.__init__
 
         def patched(self, *a, _original=original, **kw):
@@ -196,6 +200,75 @@ def main():
           picks[-1]["preset"] == "deleted" and picks[-1]["selected"] == picks[-1]["deleted_selected"] == 2
           and r3.get("deleted") == 2 and r3.get("files") == 2, str(picks[-1]))
     win3.close()
+    store.forget()
+
+    # ================= run 4: hidden partitions, hidden files and folders =================
+    import ctypes
+    from PySide6.QtWidgets import QScrollArea
+    win4 = ui_main.MainWindow()
+    win4.show()
+    sel4 = win4.pages[0]
+    pump(lambda: sel4.loaded)
+    sel4.set_intent("broken")
+    sel4.extra = [devices.image_as_disk(images["hidden"])]
+    sel4.populate()
+    sel4.select(sel4.cards[-1][1])
+    win4.go(1)
+    pump(lambda: not win4.pages[1].running)
+    d4 = win4.session.diag
+    print("hidden-drive diagnosis:", d4.headline, "|", [f.key for f in d4.findings])
+    check("diagnosis lists the hidden partitions and still calls the drive undamaged",
+          d4.has("hidden_parts") and d4.has("healthy") and len(d4.hidden_parts) == 3)
+    shot(win4, "13_hidden_checklist")
+    bar = win4.pages[1].findChild(QScrollArea).verticalScrollBar()
+    for _ in range(10):
+        app.processEvents()
+    bar.setValue(bar.maximum())
+    shot(win4, "14_hidden_finding")
+    # hidden files cannot be listed inside an image, so borrow a folder that has some
+    stick = os.path.join(work, "stick")
+    for rel, data in {"Photos/a.jpg": b"a" * 3000, "Photos/Trip/b.jpg": b"b" * 5000, "Homework/essay.docx": b"e" * 900,
+                      "Photos.lnk": b"fake", "Homework.lnk": b"fake", "autorun.inf": b"x", "budget.xlsx": b"s" * 700,
+                      "notes.txt": b"ordinary"}.items():
+        path = os.path.join(stick, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+    for rel, flags in (("Photos", 6), ("Homework", 6), ("autorun.inf", 2), ("budget.xlsx", 2)):
+        ctypes.windll.kernel32.SetFileAttributesW(os.path.join(stick, rel), flags)
+    d4.hidden_files = hidden.scan_files([stick])
+    d4.readable_roots = [stick]
+    win4.session.dest = os.path.join(work, "out_hidden")
+    os.makedirs(win4.session.dest, exist_ok=True)
+    dlg = ui_hidden.HiddenDialog(win4)
+    dlg.show()
+    shot(dlg, "15_hidden_files")
+    check("hidden items window lists the files, with hidden programs left unticked",
+          dlg.tree.topLevelItemCount() == 4 and sorted(i.name for i in dlg.ticked()) == ["Homework", "Photos", "budget.xlsx"],
+          str([i.name for i in dlg.ticked()]))
+    dlg.tabs.setCurrentIndex(1)
+    shot(dlg, "16_hidden_partitions")
+    dlg.copy_out()
+    copied = win4.session.results.get("hidden", {})
+    check("ticked hidden items copied to the safe location", copied.get("files") == 4, str(copied.get("summary")))
+    dlg.browse(d4.hidden_parts[0])
+    dlg.browse(d4.hidden_parts[1])
+    copied = win4.session.results.get("hidden", {})
+    base = os.path.join(win4.session.dest, ui_hidden.HIDDEN_DIR)
+    names = sorted(n for _r, _d, fs in os.walk(base) for n in fs)
+    check("files inside the hidden and the lost partition copied out through the picker",
+          copied.get("files") == 8 and {"secret_plan.txt", "hidden_photo.jpg", "forgotten.txt", "old_photo.png"} <= set(names),
+          f"{copied.get('files')} files: {names}")
+    dlg.unhide()
+    check("hidden items made visible on request, hidden program left alone",
+          [i.name for i in d4.hidden_files["items"]] == ["autorun.inf"], str([i.name for i in d4.hidden_files["items"]]))
+    dlg.close()
+    win4.go(2)
+    shot(win4, "17_recover_with_hidden")
+    win4.go(3)
+    shot(win4, "18_finish_with_hidden")
+    win4.close()
+    store.forget()
 
     print("dialogs raised:", sorted(set(asked)))
     print("ALL PASSED" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
